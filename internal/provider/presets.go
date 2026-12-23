@@ -910,6 +910,8 @@ var presets = []PresetDef{
 	{ID: "packyapi", Name: "PackyAPI", Icon: "packyapi", Kind: KindRelay,
 		Chat: "https://cf.api.fan/v1", Responses: "https://cf.api.fan/v1", Anthropic: "https://cf.api.fan",
 		Website: "https://www.packyapi.net/register?aff=VU4a", KeysURL: "https://www.packyapi.ai/console/token"},
+	{ID: "chinadatapay", Name: "ChinaDataPay", Icon: "chinadatapay", Kind: KindRelay,
+		Chat: "https://tp-api.chinadatapay.com:8000/v1"},
 
 	// Jev answers no conversation: it decides which of a routing group's
 	// models takes a turn, and how hard it thinks
