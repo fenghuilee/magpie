@@ -90,6 +90,9 @@ func VideomakersOf(p provider.Provider, avail func() []catalog.Model) []catalog.
 	if filmsMiniMax(p) {
 		return withMarkedVideos(p, minimaxVideomakers(p))
 	}
+	if filmsChinaDataPay(p) {
+		return withMarkedVideos(p, chinaDataPayVideomakers(p))
+	}
 	if filmsWorkBuddy(p) {
 		return wbVideomakers(p)
 	}
@@ -169,7 +172,7 @@ func customVideomakersOf(p provider.Provider, avail func() []catalog.Model) []ca
 		}
 		return out
 	}
-	if p.Account != nil || p.IsRemoteMagpie() || len(p.PlanVideos()) > 0 || filmsMiniMax(p) || videoBase(p) == "" {
+	if p.Account != nil || p.IsRemoteMagpie() || len(p.PlanVideos()) > 0 || filmsMiniMax(p) || filmsChinaDataPay(p) || videoBase(p) == "" {
 		return nil
 	}
 	out := catalog.LiveVideomakers(p.ID)
@@ -993,7 +996,7 @@ func videoMaker(id string) (p provider.Provider, vendorID string, started time.T
 		return p, "", started, fmt.Errorf("%q isn't the id of a video magpie is making", id)
 	}
 	found, ferr := provider.Find(pid)
-	if ferr == nil && (filmsMiniMax(*found) || filmsDashScope(*found)) {
+	if ferr == nil && (filmsMiniMax(*found) || filmsDashScope(*found) || filmsChinaDataPay(*found)) {
 		// a MiniMax or DashScope task is its key's account's: asked on that key
 		q, ok := markedKey(*found, by)
 		if !ok {
@@ -1133,6 +1136,9 @@ func (s *Server) videoStatus(ctx context.Context, p provider.Provider, vendorID 
 	}
 	if filmsDashScope(p) {
 		return s.dashScopeVideoStatus(ctx, p, vendorID)
+	}
+	if filmsChinaDataPay(p) {
+		return s.chinaDataPayVideoStatus(ctx, p, vendorID)
 	}
 	if filmsWorkBuddy(p) {
 		return s.wbVideoStatus(ctx, p, vendorID)
@@ -1457,7 +1463,7 @@ func (s *Server) startVideo(ctx context.Context, r *http.Request, p provider.Pro
 		// the key, as a plan's does, and it is asked after there; an xAI
 		// key's request likewise
 		onKey = arkMedia(p) || filmsXAI(p, own)
-	} else if makesMiniMaxVideo(p, model) || makesDashScopeVideo(p, model) {
+	} else if makesMiniMaxVideo(p, model) || makesDashScopeVideo(p, model) || makesChinaDataPayVideo(p, model) {
 		// on the first key a chat for the model would go to that the
 		// calling key may use, the next while one's plan doesn't make H3
 		// (a Token Plan's); the video's id names the key it is asked on,
@@ -1504,23 +1510,24 @@ func (s *Server) startVideo(ctx context.Context, r *http.Request, p provider.Pro
 	}
 	v := videoStart{p: p, remote: p.IsRemoteMagpie(), onKey: onKey}
 	volcengine := arkFilms(p, model)
-	if msg := f.arkOnly(); msg != "" && !volcengine && !v.remote {
+	chinadatapay := !v.remote && makesChinaDataPayVideo(p, model)
+	if msg := f.arkOnly(); msg != "" && !volcengine && !chinadatapay && !v.remote {
 		return v, 400, errors.New(msg)
 	}
 	xai := !v.remote && filmsXAI(p, own)
-	v.custom = !v.remote && !volcengine && !xai && filmsCustom(p, model)
+	v.custom = !v.remote && !volcengine && !chinadatapay && !xai && filmsCustom(p, model)
 	minimax := !v.remote && !v.custom && makesMiniMaxVideo(p, model)
 	dashscope := !v.remote && !v.custom && !minimax && makesDashScopeVideo(p, model)
 	var wb wbImageModel
 	workbuddy := false
-	if !v.remote && !v.custom && !minimax && !dashscope && filmsWorkBuddy(p) {
+	if !v.remote && !v.custom && !minimax && !dashscope && !chinadatapay && filmsWorkBuddy(p) {
 		var err error
 		if wb, workbuddy, err = s.wbVideoModel(ctx, p, own); err != nil && !workbuddy {
 			return v, 502, err
 		}
 	}
 	// any grok-imagine-video*, not only those listed: the vendor's newer ones work before magpie names them
-	if !v.remote && !v.custom && !volcengine && !minimax && !dashscope && !workbuddy && !xai && (!drawsGrok(p) || !strings.HasPrefix(own, grokVideoFamily)) {
+	if !v.remote && !v.custom && !volcengine && !chinadatapay && !minimax && !dashscope && !workbuddy && !xai && (!drawsGrok(p) || !strings.HasPrefix(own, grokVideoFamily)) {
 		v.unfit = true
 		return v, 400, fmt.Errorf(`%s/%s can't make videos: magpie makes videos with a Grok subscription's or an xAI API key's grok-imagine-video, Volcengine Agent Plan's or an Ark key's Seedance models, a MiniMax API key's MiniMax-H3 models, an Alibaba Token Plan's Wan 3.0, HappyHorse and HappyWan models, a WorkBuddy plan's video models its config lists (%s), another magpie's, and a provider's models its own model list marks "kind": "video" or that you mark a Video model (right-click the model in the provider's editor: Makes…)`, p.ID, model, wbVideoNames(wbVideomakers(p)))
 	}
@@ -1535,6 +1542,11 @@ func (s *Server) startVideo(ctx context.Context, r *http.Request, p provider.Pro
 		at, field, body = videoBase(p)+"/videos", "id", remoteVideoBody(own, f)
 	case volcengine:
 		at, field, body = arkTasks(p), "id", volcengineVideoBody(own, f)
+	case chinadatapay:
+		var err error
+		if at, field, body, err = chinaDataPayCreate(p, model, f); err != nil {
+			return v, 400, err
+		}
 	case minimax:
 		var err error
 		if body, err = minimaxVideoBody(own, f); err != nil {
@@ -1587,6 +1599,13 @@ func (s *Server) startVideo(ctx context.Context, r *http.Request, p provider.Pro
 		heardReply(ctx, p, nil)
 		b, code, err = s.sendWith(ctx, p, http.MethodPost, at, "application/json", body, true, extra)
 	}
+	if chinadatapay {
+		if err != nil {
+			err = chinaDataPayError(at, code, b, err)
+		} else if b, err = chinaDataPayStarted(p, model, b); err != nil {
+			code = 502
+		}
+	}
 	if dashscope {
 		if err != nil {
 			if said := dashScopeSaid(b); said != "" {
@@ -1626,7 +1645,7 @@ func videoAsker(r *http.Request, p provider.Provider) (provider.Provider, string
 	if !held {
 		return p, ""
 	}
-	if !p.IsRemoteMagpie() && (filmsOpenAI(p) || filmsMiniMax(p) || filmsDashScope(p) || filmsWorkBuddy(p) || arkMedia(p) && len(customVideomakers(p)) > 0) {
+	if !p.IsRemoteMagpie() && (filmsOpenAI(p) || filmsMiniMax(p) || filmsDashScope(p) || filmsChinaDataPay(p) || filmsWorkBuddy(p) || arkMedia(p) && len(customVideomakers(p)) > 0) {
 		if p.Key == "" && p.Account == nil && !who.Bars(p.ID) || accountAllowed(who, candidate{p: p}) {
 			return p, ""
 		}

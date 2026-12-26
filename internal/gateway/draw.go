@@ -2006,6 +2006,9 @@ func (s *Server) drawImages(ctx context.Context, p provider.Provider, model stri
 	if arkMedia(p) {
 		return s.drawArk(ctx, p, model, d)
 	}
+	if drawsChinaDataPay(p) {
+		return s.drawChinaDataPay(ctx, p, model, d)
+	}
 	if dashScopeDraws(p, model) {
 		return s.drawDashScope(ctx, p, model, d)
 	}
